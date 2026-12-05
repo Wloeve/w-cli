@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "w-cli"
+version = "1.0.0"
+description = "Antigravity CLI-styled terminal UI for local LLMs on Apple Silicon"
+requires-python = ">=3.12"
+dependencies = [
+    "textual>=1.0.0",
+    "rich>=13.9.0",
+    "httpx>=0.28.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.scripts]
+wcli = "wcli.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wcli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

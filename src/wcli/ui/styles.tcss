@@ -1,0 +1,318 @@
+/* Antigravity CLI minimalist black-canvas theme */
+
+Screen {
+    background: #000000;
+    color: #e5e7eb;
+    layout: vertical;
+}
+
+#stream {
+    background: #000000;
+    height: 1fr;
+    padding: 1 2 1 2;
+    scrollbar-background: #000000;
+    scrollbar-color: #27272a;
+    scrollbar-color-hover: #3f3f46;
+    scrollbar-color-active: #6e9bf2;
+    scrollbar-size-vertical: 1;
+}
+
+/* Top Welcome Header inside stream */
+WelcomeHeader {
+    background: #000000;
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 0 1 0;
+    layout: horizontal;
+}
+
+#welcome-logo {
+    width: 31;
+    height: auto;
+    background: #000000;
+}
+
+#welcome-meta {
+    width: 1fr;
+    height: auto;
+    padding: 1 0 0 2;
+    background: #000000;
+}
+
+#welcome-version {
+    color: #6e9bf2;
+    text-style: bold;
+    height: auto;
+}
+
+#welcome-model {
+    color: #9ca3af;
+    height: auto;
+}
+
+#welcome-cwd {
+    color: #80868b;
+    height: auto;
+}
+
+/* Stream messages */
+UserMessageWidget {
+    background: #000000;
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+.user-row {
+    height: auto;
+}
+
+.user-prompt-glyph {
+    width: 2;
+    color: #6e9bf2;
+    text-style: bold;
+}
+
+.user-body {
+    width: 1fr;
+    color: #f3f4f6;
+}
+
+.user-files {
+    padding: 0 0 0 2;
+    color: #6e9bf2;
+    height: auto;
+}
+
+SystemNoteWidget {
+    background: #000000;
+    color: #9ca3af;
+    height: auto;
+    margin: 0;
+    padding: 0;
+}
+
+ThinkingWidget {
+    background: #000000;
+    height: auto;
+    margin: 0 0 0 2;
+}
+
+ThinkingWidget > .thinking-toggle {
+    background: #000000;
+    color: #6b7280;
+    height: auto;
+    padding: 0;
+}
+
+ThinkingWidget > .thinking-toggle:hover {
+    color: #9ca3af;
+}
+
+ThinkingWidget > .thinking-body {
+    background: #000000;
+    color: #71717a;
+    border-left: solid #27272a;
+    padding: 0 0 0 1;
+    margin: 0 0 1 1;
+    height: auto;
+}
+
+AssistantMessageWidget {
+    background: #000000;
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+.assistant-body {
+    background: #000000;
+    color: #e5e7eb;
+    padding: 0 0 0 2;
+    margin: 0;
+    height: auto;
+}
+
+.assistant-body MarkdownFence {
+    background: #0a0c10;
+    border: none;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+.assistant-stats {
+    color: #52525b;
+    padding: 0 0 0 2;
+    margin: 0 0 1 0;
+    height: auto;
+}
+
+/* Bottom floating completion popup */
+CompletionPopup {
+    display: none;
+    background: #09090b;
+    border: solid #27272a;
+    margin: 0 2 0 2;
+    max-height: 10;
+    height: auto;
+    padding: 0;
+}
+
+CompletionPopup.visible {
+    display: block;
+}
+
+CompletionPopup > OptionList {
+    background: #09090b;
+    border: none;
+    height: auto;
+    max-height: 9;
+    padding: 0;
+}
+
+CompletionPopup > OptionList > .option-list--option-highlighted {
+    background: #172554;
+    color: #93c5fd;
+    text-style: bold;
+}
+
+/* Pending attachments strip */
+AttachmentsStrip {
+    display: none;
+    background: #000000;
+    color: #6e9bf2;
+    padding: 0 2;
+    height: auto;
+}
+
+AttachmentsStrip.visible {
+    display: block;
+}
+
+/* Signature Antigravity hairline composer */
+#composer-box {
+    background: #000000;
+    border-top: solid #2e2e32;
+    border-bottom: solid #2e2e32;
+    margin: 0 2;
+    padding: 0;
+    height: auto;
+    layout: horizontal;
+}
+
+#composer-box.generating {
+    border-top: solid #3b4252;
+    border-bottom: solid #3b4252;
+}
+
+#composer-glyph {
+    width: 2;
+    height: auto;
+    color: #6e9bf2;
+    text-style: bold;
+    padding: 0;
+}
+
+ChatInput {
+    background: #000000;
+    color: #f3f4f6;
+    border: none;
+    width: 1fr;
+    height: 1;
+    min-height: 1;
+    max-height: 8;
+    padding: 0;
+}
+
+ChatInput:focus {
+    border: none;
+}
+
+/* Bottom 1-line minimalist footer */
+FooterBar {
+    background: #000000;
+    height: 1;
+    padding: 0 2;
+    layout: horizontal;
+}
+
+#footer-left {
+    width: 1fr;
+    color: #71717a;
+}
+
+#footer-right {
+    width: auto;
+    color: #9ca3af;
+    text-align: right;
+}
+
+/* Minimalist flat Modal overlays */
+ModalScreen {
+    background: rgba(0, 0, 0, 0.78);
+    align: center middle;
+}
+
+.modal-card {
+    background: #09090b;
+    border: solid #2e2e32;
+    width: 74;
+    max-width: 92%;
+    max-height: 82%;
+    padding: 1 2;
+    height: auto;
+}
+
+.modal-title {
+    color: #6e9bf2;
+    text-style: bold;
+    margin: 0 0 1 0;
+}
+
+.modal-subtitle {
+    color: #71717a;
+    margin: 0 0 1 0;
+}
+
+.modal-list {
+    background: #09090b;
+    border: solid #1f2937;
+    height: auto;
+    max-height: 16;
+    margin: 0 0 1 0;
+}
+
+.modal-list > .option-list--option-highlighted {
+    background: #172554;
+    color: #93c5fd;
+    text-style: bold;
+}
+
+.modal-actions {
+    height: auto;
+    layout: horizontal;
+    align-horizontal: right;
+    margin: 1 0 0 0;
+}
+
+.modal-btn {
+    margin: 0 0 0 1;
+    min-width: 10;
+}
+
+.setting-row {
+    height: auto;
+    layout: horizontal;
+    margin: 0 0 1 0;
+    align-vertical: middle;
+}
+
+.setting-label {
+    width: 1fr;
+    color: #e5e7eb;
+}
+
+.setting-input {
+    background: #000000;
+    border: solid #27272a;
+    color: #f3f4f6;
+    width: 16;
+}
