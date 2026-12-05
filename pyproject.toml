@@ -5,18 +5,50 @@ build-backend = "hatchling.build"
 [project]
 name = "w-cli"
 version = "1.0.0"
-description = "Antigravity CLI-styled terminal UI for local LLMs on Apple Silicon"
+description = "Antigravity CLI-styled terminal UI for local LLMs and OpenAI-compatible endpoints"
+readme = "README.md"
 requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Wloeve" }]
+keywords = [
+    "cli",
+    "tui",
+    "llm",
+    "llama-cpp",
+    "mlx",
+    "ollama",
+    "textual",
+    "terminal",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Terminals",
+]
 dependencies = [
     "textual>=1.0.0",
     "rich>=13.9.0",
     "httpx>=0.28.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Wloeve/w-cli"
+Repository = "https://github.com/Wloeve/w-cli"
+Issues = "https://github.com/Wloeve/w-cli/issues"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+    "ruff>=0.9.0",
 ]
 
 [project.scripts]
@@ -30,3 +62,12 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

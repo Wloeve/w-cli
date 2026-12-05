@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from rich.style import Style
@@ -102,7 +103,5 @@ class WelcomeHeader(Horizontal):
 
     def set_model_label(self, model_label: str) -> None:
         self._model_label = model_label or "No model selected"
-        try:
+        with contextlib.suppress(Exception):
             self.query_one("#welcome-model", Static).update(self._model_label)
-        except Exception:
-            pass

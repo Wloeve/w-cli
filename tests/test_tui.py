@@ -179,11 +179,8 @@ async def test_tui_autocomplete_modals_and_streaming(tmp_path: Path) -> None:
         await pilot.pause(0.15)
         assert app.current_profile == profiles[1]
 
-        # 3. Export visual SVG preview at this Antigravity-like state
-        svg_path = Path(
-            "/Users/wloeve/.gemini/antigravity/brain/fbcab1f5-d5ef-4bee-b13a-b2f1223a7713/scratch/wcli_preview.svg"
-        )
-        svg_path.parent.mkdir(parents=True, exist_ok=True)
+        # 3. Export visual SVG preview in isolated temp dir
+        svg_path = tmp_path / "wcli_preview.svg"
         app.save_screenshot(str(svg_path))
         assert svg_path.exists()
 

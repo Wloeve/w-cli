@@ -5,12 +5,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from wcli.core.registry import ModelProfile
 
 
-class BackendState(str, Enum):
+class BackendState(StrEnum):
     """Lifecycle states of a managed inference backend."""
 
     IDLE = "idle"

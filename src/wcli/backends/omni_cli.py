@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import contextlib
 import os
 import pty
 import re
+import shutil
 import signal
 import subprocess
 import termios
@@ -18,7 +20,16 @@ from pathlib import Path
 from wcli.backends.base import BaseBackend, StatusCallback, StreamEvent, TurnTimings
 from wcli.core.registry import ModelProfile
 
-LLAMA_OMNI_CLI_BIN = Path("/Users/wloeve/.local/bin/llama-omni-cli")
+
+def resolve_omni_cli_bin() -> Path:
+    """Resolve `llama-omni-cli` via `WCLI_OMNI_CLI_BIN`, PATH, or `~/.local/bin`."""
+    override = os.environ.get("WCLI_OMNI_CLI_BIN")
+    if override:
+        return Path(override).expanduser()
+    which = shutil.which("llama-omni-cli")
+    if which:
+        return Path(which)
+    return Path.home() / ".local" / "bin" / "llama-omni-cli"
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _TIMINGS_RE = re.compile(
@@ -255,11 +266,11 @@ class OmniStreamParser:
 
 
 class OmniCliBackend(BaseBackend):
-    """Managed PTY wrapper around `/Users/wloeve/.local/bin/llama-omni-cli`."""
+    """Managed PTY wrapper around `llama-omni-cli`."""
 
-    def __init__(self, profile: ModelProfile, binary: Path = LLAMA_OMNI_CLI_BIN) -> None:
+    def __init__(self, profile: ModelProfile, binary: Path | None = None) -> None:
         super().__init__(profile)
-        self.binary = binary
+        self.binary = binary or resolve_omni_cli_bin()
         self._proc: subprocess.Popen[bytes] | None = None
         self._master_fd: int | None = None
         self._parser = OmniStreamParser()
@@ -350,10 +361,8 @@ class OmniCliBackend(BaseBackend):
             os.close(master_fd)
             raise
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 os.close(slave_fd)
-            except OSError:
-                pass
 
         self.pid = self._proc.pid
         self._master_fd = master_fd
@@ -389,10 +398,8 @@ class OmniCliBackend(BaseBackend):
 
     def _detach_reader(self) -> None:
         if self._reader_attached and self._master_fd is not None:
-            try:
+            with contextlib.suppress(RuntimeError):
                 asyncio.get_running_loop().remove_reader(self._master_fd)
-            except RuntimeError:
-                pass
             self._reader_attached = False
 
     async def _drain_stderr(self) -> None:
@@ -523,10 +530,8 @@ class OmniCliBackend(BaseBackend):
                 await asyncio.sleep(0.1)
 
         if proc is not None and proc.poll() is None:
-            try:
+            with contextlib.suppress(OSError):
                 proc.terminate()
-            except OSError:
-                pass
             for _ in range(20):
                 if proc.poll() is not None:
                     break
@@ -541,17 +546,13 @@ class OmniCliBackend(BaseBackend):
 
         if self._stderr_task is not None:
             self._stderr_task.cancel()
-            try:
+            with contextlib.suppress(BaseException):
                 await self._stderr_task
-            except BaseException:
-                pass
             self._stderr_task = None
 
         if self._master_fd is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.close(self._master_fd)
-            except OSError:
-                pass
             self._master_fd = None
 
     def debug_info(self) -> dict[str, str]:

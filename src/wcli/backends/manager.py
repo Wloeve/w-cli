@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import os
 import signal
 
 from wcli.backends.base import BaseBackend, StatusCallback
 from wcli.backends.omni_cli import OmniCliBackend
-from wcli.backends.openai_http import LlamaServerBackend, MlxVlmBackend
+from wcli.backends.openai_http import (
+    LlamaServerBackend,
+    MlxVlmBackend,
+    RemoteOpenAIBackend,
+)
 from wcli.core.registry import BackendKind, ModelProfile
 
 
@@ -21,6 +26,8 @@ def create_backend(profile: ModelProfile) -> BaseBackend:
         return MlxVlmBackend(profile)
     if profile.kind == BackendKind.LLAMA_SERVER:
         return LlamaServerBackend(profile)
+    if profile.kind == BackendKind.REMOTE_OPENAI:
+        return RemoteOpenAIBackend(profile)
     raise ValueError(f"未知后端类型: {profile.kind}")
 
 
@@ -38,10 +45,8 @@ class BackendManager:
         backend = self.active_backend
         if backend is None or not backend.is_running or backend.pid is None:
             return
-        try:
+        with contextlib.suppress(OSError):
             os.kill(backend.pid, signal.SIGTERM)
-        except OSError:
-            pass
 
     async def switch_profile(
         self,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SESSIONS_DIR = Path.home() / ".local" / "share" / "w-cli" / "sessions"
@@ -37,7 +37,7 @@ class ChatSession:
 
     @classmethod
     def new(cls, profile_id: str, cwd: str) -> ChatSession:
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(UTC).isoformat(timespec="seconds")
         sid = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         return cls(
             id=sid,
@@ -62,7 +62,7 @@ class ChatSession:
         if not msg.timestamp:
             msg.timestamp = datetime.now().strftime("%H:%M")
         self.messages.append(msg)
-        self.updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.updated_at = datetime.now(UTC).isoformat(timespec="seconds")
         if self.title == "New conversation":
             self.refresh_title()
 
@@ -79,7 +79,7 @@ class ChatSession:
             self.messages.pop()
             removed += 1
         self.refresh_title()
-        self.updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.updated_at = datetime.now(UTC).isoformat(timespec="seconds")
         return removed
 
     def to_openai_messages(self, system_prompt: str = "") -> list[dict[str, str]]:

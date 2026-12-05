@@ -1,11 +1,15 @@
-"""Managed HTTP + SSE backends for `mlx_vlm.server` and standard `llama-server`."""
+"""OpenAI-compatible HTTP + SSE backends (managed local servers and remote APIs)."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
+import shutil
 import socket
 import subprocess
+import sys
 import time
 from collections import deque
 from collections.abc import AsyncIterator
@@ -16,8 +20,37 @@ import httpx
 from wcli.backends.base import BaseBackend, StatusCallback, StreamEvent, TurnTimings
 from wcli.core.registry import ModelProfile
 
-MLX_PYTHON_BIN = Path("/Users/wloeve/.local/share/mlx-vlm-env/bin/python")
-LLAMA_SERVER_BIN = Path("/Users/wloeve/.local/bin/llama-server")
+
+def resolve_mlx_python_bin() -> Path:
+    """Resolve the Python interpreter containing `mlx_vlm`."""
+    override = os.environ.get("WCLI_MLX_PYTHON")
+    if override:
+        return Path(override).expanduser()
+    candidate = Path.home() / ".local" / "share" / "mlx-vlm-env" / "bin" / "python"
+    if candidate.exists():
+        return candidate
+    return Path(sys.executable)
+
+
+def resolve_llama_server_bin() -> Path:
+    """Resolve `llama-server` via `WCLI_LLAMA_SERVER_BIN`, PATH, or `~/.local/bin`."""
+    override = os.environ.get("WCLI_LLAMA_SERVER_BIN")
+    if override:
+        return Path(override).expanduser()
+    which = shutil.which("llama-server")
+    if which:
+        return Path(which)
+    return Path.home() / ".local" / "bin" / "llama-server"
+
+
+def normalize_openai_base_url(raw_url: str) -> str:
+    """Ensure base URL is normalized to include `/v1` when no version suffix is present."""
+    clean = raw_url.strip().rstrip("/")
+    if not clean:
+        return "http://127.0.0.1:11434/v1"
+    if clean.endswith("/v1") or "/v1/" in clean:
+        return clean
+    return f"{clean}/v1"
 
 
 def find_free_port() -> int:
@@ -42,94 +75,15 @@ def parse_sse_data(line: str) -> dict | None:
         return None
 
 
-class _ManagedOpenAIServerBackend(BaseBackend):
-    """Shared lifecycle + OpenAI Chat Completions SSE streaming base class."""
+class _BaseOpenAISSEBackend(BaseBackend):
+    """Shared OpenAI Chat Completions SSE streaming client."""
 
     def __init__(self, profile: ModelProfile) -> None:
         super().__init__(profile)
-        self._proc: subprocess.Popen[bytes] | None = None
-        self._stderr_lines: deque[str] = deque(maxlen=60)
-        self._drain_tasks: list[asyncio.Task[None]] = []
         self._client: httpx.AsyncClient | None = None
         self._active_response: httpx.Response | None = None
         self._cancel_requested: bool = False
-        self._resolved_model_id: str = str(profile.model_path)
-
-    @property
-    def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
-
-    def _build_server_cmd(self, port: int) -> list[str]:
-        raise NotImplementedError
-
-    async def _poll_until_ready(
-        self,
-        client: httpx.AsyncClient,
-        base_url: str,
-        on_status: StatusCallback | None,
-    ) -> None:
-        raise NotImplementedError
-
-    async def start(
-        self,
-        *,
-        system_prompt: str = "",
-        temperature: float = 1.0,
-        top_p: float = 0.95,
-        on_status: StatusCallback | None = None,
-    ) -> None:
-        _ = system_prompt, temperature, top_p
-        await self.stop()
-
-        port = find_free_port()
-        self.port = port
-        cmd = self._build_server_cmd(port)
-        self._stderr_lines.clear()
-        self._cancel_requested = False
-
-        if on_status:
-            on_status(f"正在启动 {self.profile.label} (127.0.0.1:{port})...")
-
-        self._proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        self.pid = self._proc.pid
-        self._drain_tasks = [
-            asyncio.create_task(self._drain_pipe(self._proc.stdout)),
-            asyncio.create_task(self._drain_pipe(self._proc.stderr)),
-        ]
-        self._client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=None)
-
-        try:
-            await asyncio.wait_for(
-                self._poll_until_ready(self._client, f"http://127.0.0.1:{port}", on_status),
-                timeout=180.0,
-            )
-        except Exception:
-            await self.stop()
-            raise
-
-    async def _drain_pipe(self, stream) -> None:
-        if stream is None:
-            return
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, stream.readline)
-            if not line:
-                break
-            decoded = line.decode("utf-8", errors="replace").rstrip()
-            if decoded:
-                self._stderr_lines.append(decoded)
-
-    def _ensure_alive(self) -> None:
-        if self._proc is not None and self._proc.poll() is not None:
-            tail = "\n".join(self._stderr_lines)
-            raise RuntimeError(
-                f"后端进程已退出 (exit={self._proc.returncode}):\n{tail or '(无日志输出)'}"
-            )
+        self._resolved_model_id: str = profile.name
 
     async def stream_chat(
         self,
@@ -159,7 +113,7 @@ class _ManagedOpenAIServerBackend(BaseBackend):
         token_chunks = 0
 
         try:
-            async with self._client.stream("POST", "/v1/chat/completions", json=payload) as resp:
+            async with self._client.stream("POST", "/chat/completions", json=payload) as resp:
                 self._active_response = resp
                 if resp.status_code >= 400:
                     body = (await resp.aread()).decode("utf-8", errors="replace")
@@ -232,14 +186,158 @@ class _ManagedOpenAIServerBackend(BaseBackend):
     async def cancel_turn(self) -> None:
         self._cancel_requested = True
         if self._active_response is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await self._active_response.aclose()
-            except Exception:
-                pass
 
     async def reset_conversation(self) -> None:
         # HTTP API is stateless per request; clearing UI history resets context cleanly.
         return
+
+
+class RemoteOpenAIBackend(_BaseOpenAISSEBackend):
+    """Connects directly to an external OpenAI-compatible HTTP endpoint (Ollama/vLLM/OpenAI)."""
+
+    def __init__(self, profile: ModelProfile) -> None:
+        super().__init__(profile)
+        self._base_url = normalize_openai_base_url(profile.base_url)
+
+    @property
+    def is_running(self) -> bool:
+        return self._client is not None
+
+    async def start(
+        self,
+        *,
+        system_prompt: str = "",
+        temperature: float = 1.0,
+        top_p: float = 0.95,
+        on_status: StatusCallback | None = None,
+    ) -> None:
+        _ = system_prompt, temperature, top_p
+        await self.stop()
+
+        headers: dict[str, str] = {}
+        if self.profile.api_key:
+            headers["Authorization"] = f"Bearer {self.profile.api_key}"
+
+        if on_status:
+            on_status(f"正在连接 {self._base_url}...")
+
+        self._client = httpx.AsyncClient(base_url=self._base_url, headers=headers, timeout=None)
+        if self.profile.name in ("", "auto"):
+            try:
+                resp = await self._client.get("/models", timeout=5.0)
+                if resp.status_code == 200:
+                    items = resp.json().get("data") or []
+                    if items and items[0].get("id"):
+                        self._resolved_model_id = str(items[0]["id"])
+            except httpx.HTTPError as exc:
+                await self.stop()
+                raise RuntimeError(f"无法连接远端服务 {self._base_url}: {exc}") from exc
+
+        if on_status:
+            on_status(f"{self._resolved_model_id} (API) 已就绪")
+
+    async def stop(self) -> None:
+        await self.cancel_turn()
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def debug_info(self) -> dict[str, str]:
+        return {
+            "engine": "remote_openai",
+            "pid": "-",
+            "port": self._base_url,
+            "ctx": self.profile.ctx_label,
+            "mode": "api",
+        }
+
+
+class _ManagedOpenAIServerBackend(_BaseOpenAISSEBackend):
+    """Shared lifecycle + OpenAI Chat Completions SSE streaming for managed local subprocesses."""
+
+    def __init__(self, profile: ModelProfile) -> None:
+        super().__init__(profile)
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._stderr_lines: deque[str] = deque(maxlen=60)
+        self._drain_tasks: list[asyncio.Task[None]] = []
+        self._resolved_model_id = str(profile.model_path)
+
+    @property
+    def is_running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _build_server_cmd(self, port: int) -> list[str]:
+        raise NotImplementedError
+
+    async def _poll_until_ready(
+        self,
+        client: httpx.AsyncClient,
+        on_status: StatusCallback | None,
+    ) -> None:
+        raise NotImplementedError
+
+    async def start(
+        self,
+        *,
+        system_prompt: str = "",
+        temperature: float = 1.0,
+        top_p: float = 0.95,
+        on_status: StatusCallback | None = None,
+    ) -> None:
+        _ = system_prompt, temperature, top_p
+        await self.stop()
+
+        port = find_free_port()
+        self.port = port
+        cmd = self._build_server_cmd(port)
+        self._stderr_lines.clear()
+        self._cancel_requested = False
+
+        if on_status:
+            on_status(f"正在启动 {self.profile.label} (127.0.0.1:{port})...")
+
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        self.pid = self._proc.pid
+        self._drain_tasks = [
+            asyncio.create_task(self._drain_pipe(self._proc.stdout)),
+            asyncio.create_task(self._drain_pipe(self._proc.stderr)),
+        ]
+        self._client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}/v1", timeout=None)
+        root_client = httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=None)
+
+        try:
+            await asyncio.wait_for(self._poll_until_ready(root_client, on_status), timeout=180.0)
+        except Exception:
+            await self.stop()
+            raise
+        finally:
+            await root_client.aclose()
+
+    async def _drain_pipe(self, stream) -> None:
+        if stream is None:
+            return
+        loop = asyncio.get_running_loop()
+        while True:
+            line = await loop.run_in_executor(None, stream.readline)
+            if not line:
+                break
+            decoded = line.decode("utf-8", errors="replace").rstrip()
+            if decoded:
+                self._stderr_lines.append(decoded)
+
+    def _ensure_alive(self) -> None:
+        if self._proc is not None and self._proc.poll() is not None:
+            tail = "\n".join(self._stderr_lines)
+            raise RuntimeError(
+                f"后端进程已退出 (exit={self._proc.returncode}):\n{tail or '(无日志输出)'}"
+            )
 
     async def stop(self) -> None:
         await self.cancel_turn()
@@ -253,10 +351,8 @@ class _ManagedOpenAIServerBackend(BaseBackend):
         self.port = None
 
         if proc is not None and proc.poll() is None:
-            try:
+            with contextlib.suppress(OSError):
                 proc.terminate()
-            except OSError:
-                pass
             for _ in range(30):
                 if proc.poll() is not None:
                     break
@@ -271,19 +367,17 @@ class _ManagedOpenAIServerBackend(BaseBackend):
 
         for task in self._drain_tasks:
             task.cancel()
-            try:
+            with contextlib.suppress(BaseException):
                 await task
-            except BaseException:
-                pass
         self._drain_tasks.clear()
 
 
 class MlxVlmBackend(_ManagedOpenAIServerBackend):
     """Managed `mlx_vlm.server` backend for Apple Silicon MLX models."""
 
-    def __init__(self, profile: ModelProfile, python_bin: Path = MLX_PYTHON_BIN) -> None:
+    def __init__(self, profile: ModelProfile, python_bin: Path | None = None) -> None:
         super().__init__(profile)
-        self.python_bin = python_bin
+        self.python_bin = python_bin or resolve_mlx_python_bin()
 
     def _build_server_cmd(self, port: int) -> list[str]:
         if not self.python_bin.exists():
@@ -311,10 +405,8 @@ class MlxVlmBackend(_ManagedOpenAIServerBackend):
     async def _poll_until_ready(
         self,
         client: httpx.AsyncClient,
-        base_url: str,
         on_status: StatusCallback | None,
     ) -> None:
-        _ = base_url
         while True:
             self._ensure_alive()
             try:
@@ -368,9 +460,9 @@ class MlxVlmBackend(_ManagedOpenAIServerBackend):
 class LlamaServerBackend(_ManagedOpenAIServerBackend):
     """Managed standard `llama-server` backend for GGUF models."""
 
-    def __init__(self, profile: ModelProfile, binary: Path = LLAMA_SERVER_BIN) -> None:
+    def __init__(self, profile: ModelProfile, binary: Path | None = None) -> None:
         super().__init__(profile)
-        self.binary = binary
+        self.binary = binary or resolve_llama_server_bin()
 
     def _build_server_cmd(self, port: int) -> list[str]:
         if not self.binary.exists():
@@ -401,10 +493,8 @@ class LlamaServerBackend(_ManagedOpenAIServerBackend):
     async def _poll_until_ready(
         self,
         client: httpx.AsyncClient,
-        base_url: str,
         on_status: StatusCallback | None,
     ) -> None:
-        _ = base_url
         while True:
             self._ensure_alive()
             try:

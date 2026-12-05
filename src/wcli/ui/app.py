@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -180,7 +183,7 @@ class WCliApp(App[None]):
 
         if not self.profiles:
             await self._add_note(
-                f"未在 {self.config.models_root} 发现模型，请放入 gguf-lco / mlx / gguf 目录。",
+                f"未在 {self.config.models_root} 发现本地模型（可用 WCLI_MODELS_DIR 或 --models-dir 指定目录，或 --base-url 连接 Ollama/OpenAI 服务）。",
                 tone="warn",
             )
             self._set_footer_state(BackendState.IDLE, "No models")
@@ -371,7 +374,10 @@ class WCliApp(App[None]):
             return
 
         if self.current_profile is None:
-            await self._add_note("没有可用的本地模型，请检查 /Users/wloeve/Models。", tone="error")
+            await self._add_note(
+                f"没有可用模型。请检查 {self.config.models_root} 或使用 --base-url 连接 OpenAI/Ollama 服务。",
+                tone="error",
+            )
             return
 
         # Resolve `@path` mentions + manually `/read`-queued files.
@@ -628,10 +634,8 @@ class WCliApp(App[None]):
         await self._add_note(f"未知命令: {cmd}（输入 /help 查看所有命令）", tone="warn")
 
     def _focus_input(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self.query_one("#chat-input", ChatInput).focus()
-        except Exception:
-            pass
 
     def _on_model_picked(self, profile: ModelProfile | None) -> None:
         self._focus_input()
@@ -748,12 +752,30 @@ class WCliApp(App[None]):
         if not payload:
             await self._add_note("最后一条回复中没有可复制的代码块。", tone="warn")
             return
+        clip_cmd = self._clipboard_command()
+        if clip_cmd is None:
+            await self._add_note("未检测到系统剪贴板工具（pbcopy / wl-copy / xclip / clip）。", tone="error")
+            return
         try:
-            subprocess.run(["pbcopy"], input=payload.encode("utf-8"), check=True)
+            subprocess.run(clip_cmd, input=payload.encode("utf-8"), check=True)
             label = "最后一个代码块" if code_only else "最后一条回复"
             await self._add_note(f"已复制{label}到系统剪贴板。", tone="ok")
         except Exception as exc:
             await self._add_note(f"剪贴板复制失败: {exc}", tone="error")
+
+    @staticmethod
+    def _clipboard_command() -> list[str] | None:
+        if sys.platform == "darwin" and shutil.which("pbcopy"):
+            return ["pbcopy"]
+        if sys.platform.startswith("win"):
+            return ["clip"]
+        if shutil.which("wl-copy"):
+            return ["wl-copy"]
+        if shutil.which("xclip"):
+            return ["xclip", "-selection", "clipboard"]
+        if shutil.which("xsel"):
+            return ["xsel", "--clipboard", "--input"]
+        return None
 
     async def _show_status_note(self) -> None:
         mem = await sample_memory_stats()

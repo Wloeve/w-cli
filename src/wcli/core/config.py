@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".config" / "w-cli" / "settings.json"
-DEFAULT_MODELS_ROOT = "/Users/wloeve/Models"
+
+
+def default_models_root() -> str:
+    """Resolve the portable models root from env vars or `~/Models`."""
+    env_dir = os.environ.get("WCLI_MODELS_DIR") or os.environ.get("MODELS_DIR")
+    if env_dir and env_dir.strip():
+        return str(Path(env_dir).expanduser())
+    return str(Path.home() / "Models")
+
+
 DEFAULT_LFM_CHINESE_PROMPT = (
     "请始终使用清晰、自然的简体中文回答用户的问题（除非用户明确要求其他语言）。"
     "代码、路径与专业术语请保留原样。"
@@ -73,7 +83,13 @@ class AppConfig:
     custom_system_prompt: str = SYSTEM_PROMPT_PRESETS["default"][1]
     temperature: float = 1.0
     top_p: float = 0.95
-    models_root: str = DEFAULT_MODELS_ROOT
+    models_root: str = ""
+    api_base_url: str = ""
+    api_key_env: str = "OPENAI_API_KEY"
+
+    def __post_init__(self) -> None:
+        if not self.models_root:
+            self.models_root = default_models_root()
 
 
 def load_config(path: Path | None = None) -> AppConfig:
@@ -96,7 +112,9 @@ def load_config(path: Path | None = None) -> AppConfig:
             custom_system_prompt=str(raw.get("custom_system_prompt", defaults.custom_system_prompt)),
             temperature=float(raw.get("temperature", defaults.temperature)),
             top_p=float(raw.get("top_p", defaults.top_p)),
-            models_root=str(raw.get("models_root", defaults.models_root)),
+            models_root=str(raw.get("models_root") or default_models_root()),
+            api_base_url=str(raw.get("api_base_url", defaults.api_base_url)),
+            api_key_env=str(raw.get("api_key_env", defaults.api_key_env)),
         )
     except (OSError, ValueError, TypeError):
         return AppConfig()

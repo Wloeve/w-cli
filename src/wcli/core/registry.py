@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
-from wcli.core.config import AppConfig
+from wcli.core.config import AppConfig, default_models_root
 
 
-class BackendKind(str, Enum):
-    """Supported local inference engines."""
+class BackendKind(StrEnum):
+    """Supported local and OpenAI-compatible inference engines."""
 
     OMNI_CLI = "omni_cli"
     MLX_VLM = "mlx_vlm"
     LLAMA_SERVER = "llama_server"
+    REMOTE_OPENAI = "remote_openai"
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,15 +34,21 @@ class ModelProfile:
     disk_bytes: int
     default_chinese_prompt: bool = False
     description: str = ""
+    base_url: str = ""
+    api_key: str = ""
 
     @property
     def ctx_label(self) -> str:
         """Human-friendly context window string (e.g. 128K)."""
+        if self.ctx_size <= 0:
+            return "API"
         return f"{self.ctx_size // 1024}K" if self.ctx_size >= 1024 else str(self.ctx_size)
 
     @property
     def size_gb(self) -> str:
         """Human-friendly disk size string."""
+        if self.disk_bytes <= 0:
+            return "API"
         gb = self.disk_bytes / (1024**3)
         if gb >= 1.0:
             return f"{gb:.1f} GB"
@@ -54,10 +62,8 @@ def _dir_size_bytes(path: Path) -> int:
     try:
         for item in path.rglob("*"):
             if item.is_file():
-                try:
+                with contextlib.suppress(OSError):
                     total += item.stat().st_size
-                except OSError:
-                    pass
     except OSError:
         pass
     return total
@@ -82,9 +88,9 @@ def _clean_mlx_name(dirname: str) -> str:
     return short
 
 
-def discover_models(models_root: Path | str = "/Users/wloeve/Models") -> list[ModelProfile]:
-    """Scan gguf-lco, mlx, and gguf directories and build runnable profiles."""
-    root = Path(models_root).expanduser()
+def discover_models(models_root: Path | str | None = None) -> list[ModelProfile]:
+    """Scan gguf-lco, mlx, and gguf directories under `models_root` and build profiles."""
+    root = Path(models_root or default_models_root()).expanduser()
     profiles: list[ModelProfile] = []
 
     lco_dir = root / "gguf-lco"
@@ -229,5 +235,32 @@ def pick_profile(
 
 def get_variant_profiles(profiles: list[ModelProfile], current: ModelProfile) -> list[ModelProfile]:
     """Return runtime/context variants of the same underlying model file/directory."""
+    if current.kind == BackendKind.REMOTE_OPENAI:
+        return [current]
     variants = [p for p in profiles if p.model_path == current.model_path]
     return variants or [current]
+
+
+def make_remote_profile(
+    model_name: str,
+    base_url: str,
+    *,
+    api_key: str = "",
+    ctx_size: int = 32768,
+) -> ModelProfile:
+    """Create a runtime profile targeting an OpenAI-compatible HTTP endpoint (e.g. Ollama/vLLM)."""
+    clean_name = model_name.strip() or "auto"
+    clean_url = base_url.strip().rstrip("/")
+    return ModelProfile(
+        id=f"remote:{_slug(clean_name)}:{_slug(clean_url)}",
+        name=clean_name,
+        label=f"{clean_name} (API)",
+        kind=BackendKind.REMOTE_OPENAI,
+        model_path=Path(clean_name),
+        mode="api",
+        ctx_size=ctx_size,
+        disk_bytes=0,
+        description=f"OpenAI-compatible endpoint ({clean_url})",
+        base_url=clean_url,
+        api_key=api_key,
+    )
